@@ -95,3 +95,8 @@ export_cda.xml
 
 # Agent worktrees (Claude Code)
 .claude/worktrees/
+
+# zzwrap's toolchain retro log: private notes, never committed.
+docs/retro/
+# Backlog items from parallel sessions kept dirtying the shared index.
+docs/backlog/
