@@ -94,6 +94,15 @@ struct SleepTrendTests {
         ])
     }
 
+    @Test func anUnstagedHalfAndAStagedHalfOverAnHourApartAreOneNight() throws {
+        let unstaged = SleepTrend.Interval(start: at(1, 23, 26), end: at(2, 2, 30), stage: .unspecified, preferred: true)
+        let night = try #require(SleepTrend.nights([unstaged, core(at(2, 3, 37), at(2, 6, 57))],
+                                                   days: 7, today: at(2, 12), calendar: cal).first)
+        #expect(night.start == at(1, 23, 26))
+        #expect(night.end == at(2, 6, 57))
+        #expect(night.mainAsleep == 184 + 200)
+    }
+
     @Test func aBandAwakeMinuteOverAnotherSourcesSleepShowsAsAwakeInTheStrip() throws {
         let iphone = SleepTrend.Interval(start: at(1, 23), end: at(2, 7), stage: .unspecified, preferred: false)
         let awake = SleepTrend.Interval(start: at(2, 3), end: at(2, 3, 40), stage: .awake, preferred: true)
@@ -148,5 +157,27 @@ struct SleepTrendTests {
         #expect(NightVitals.delta(400, others: [300]) == nil)
         #expect(NightVitals.delta(nil, others: [300, 360]) == nil)
         #expect(NightVitals.delta(400, others: [300, 360]) == 70)
+    }
+
+    // MARK: - Night timeline
+
+    @Test func theTimelineAxisRoundsTheNightOutToWholeHours() {
+        #expect(NightTimeline.domain(DateInterval(start: at(1, 23, 26), end: at(2, 6, 57)), calendar: cal)
+                == DateInterval(start: at(1, 23), end: at(2, 7)))
+        #expect(NightTimeline.domain(DateInterval(start: at(1, 23), end: at(2, 7)), calendar: cal)
+                == DateInterval(start: at(1, 23), end: at(2, 7)))
+    }
+
+    @Test func aVitalLineBreaksWhereReadingsStopAndNotBetweenEvenlySpacedOnes() {
+        let points = [0, 1, 2, 3, 20, 21].map { VitalPoint(date: at(2, 1, $0), value: 60) }
+        #expect(NightTimeline.runs(points, minGap: 5 * 60).map(\.count) == [4, 2])
+        let sparse = [0, 10, 20, 30].map { VitalPoint(date: at(2, 1, $0), value: 97) }
+        #expect(NightTimeline.runs(sparse, minGap: 5 * 60).map(\.count) == [4])
+    }
+
+    @Test func theReadoutTakesTheNearestReadingOnlyWithinItsWindow() {
+        let points = [VitalPoint(date: at(2, 1, 0), value: 58), VitalPoint(date: at(2, 1, 6), value: 61)]
+        #expect(NightTimeline.nearest(points, to: at(2, 1, 4), within: 5 * 60)?.value == 61)
+        #expect(NightTimeline.nearest(points, to: at(2, 1, 30), within: 5 * 60) == nil)
     }
 }

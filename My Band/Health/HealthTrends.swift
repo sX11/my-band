@@ -67,8 +67,9 @@ enum SleepTrend {
         var span: DateInterval { DateInterval(start: start, end: end) }
     }
 
-    /// Asleep runs this close are one sleep: waking for a while in the night doesn't split it.
-    static let joinGapMinutes = 60
+    /// Asleep runs this close are one sleep: waking for a while in the night doesn't split it, nor
+    /// does the pause of over an hour the band can leave between a night's unstaged and staged parts.
+    static let joinGapMinutes = 90
 
     /// A night belongs to the day it ends on, cut at 18:00, so a nap after six counts for the next day.
     static let nightCutoffHours = 6
@@ -135,6 +136,54 @@ enum SleepTrend {
         }
         if let run = open { segments.append(Segment(start: date(run.first), end: date(run.last + 1), stage: run.stage)) }
         return (date(main.first), date(main.last + 1), segments)
+    }
+}
+
+// MARK: - Night timeline
+
+/// What the night sheet's timeline plots: one hour axis shared by the stages and the vitals.
+enum NightTimeline {
+
+    /// The night's span rounded out to whole hours, so the axis starts and ends on a gridline.
+    static func domain(_ span: DateInterval, calendar: Calendar) -> DateInterval {
+        let start = calendar.dateInterval(of: .hour, for: span.start)?.start ?? span.start
+        var end = span.end
+        if let hour = calendar.dateInterval(of: .hour, for: span.end), hour.start != span.end { end = hour.end }
+        return DateInterval(start: start, end: max(end, start))
+    }
+
+    /// Minutes per stage in the night's segments, awake included.
+    static func totals(_ segments: [SleepTrend.Segment]) -> [SleepTrend.Stage: Int] {
+        segments.reduce(into: [:]) { $0[$1.stage, default: 0] += Int(($1.end.timeIntervalSince($1.start) / 60).rounded()) }
+    }
+
+    /// The stage covering `date`, or nil in a gap no source recorded.
+    static func stage(at date: Date, in segments: [SleepTrend.Segment]) -> SleepTrend.Stage? {
+        segments.first { date >= $0.start && date < $0.end }?.stage
+    }
+
+    /// Sorted points cut wherever two neighbours sit further apart than `minGap` or three times
+    /// their usual spacing, whichever is longer, so a line never bridges missing readings while a
+    /// source that samples sparsely still draws one.
+    static func runs(_ points: [VitalPoint], minGap: TimeInterval) -> [[VitalPoint]] {
+        let steps = zip(points, points.dropFirst()).map { $1.date.timeIntervalSince($0.date) }
+        let limit = max(minGap, 3 * (NightVitals.median(steps) ?? 0))
+        var out: [[VitalPoint]] = []
+        for p in points {
+            if let last = out.last?.last, p.date.timeIntervalSince(last.date) <= limit {
+                out[out.count - 1].append(p)
+            } else {
+                out.append([p])
+            }
+        }
+        return out
+    }
+
+    /// The point closest to `date`, if one lies within `window` of it.
+    static func nearest(_ points: [VitalPoint], to date: Date, within window: TimeInterval) -> VitalPoint? {
+        points
+            .filter { abs($0.date.timeIntervalSince(date)) <= window }
+            .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
     }
 }
 
