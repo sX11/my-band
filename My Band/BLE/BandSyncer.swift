@@ -456,11 +456,14 @@ final class BandSyncer {
     #if DEBUG
     /// Prints one copy-pasteable fixture block per activity file to the console.
     /// Uses `print` (not `Logger`) so the full hex is emitted untruncated and unredacted.
+    /// Workout and unknown files are also saved under Documents/ActivityFixtures, since a workout
+    /// usually syncs with no debugger attached; `xcrun devicectl device copy from` pulls them.
     private func dumpActivityFileFixture(fileId: Data, meta: XiaomiActivityFileMeta, data: Data) {
         let kind: String
         switch true {
         case meta.isWorkoutSummary: kind = "workout-summary"
         case meta.isWorkoutGps:     kind = "workout-gps"
+        case meta.isWorkoutDetails: kind = "workout-details"
         case meta.isSleep:          kind = "sleep"
         case meta.isManualSamples:  kind = "manual"
         case meta.isDailySummary:   kind = "daily-summary"
@@ -475,6 +478,18 @@ final class BandSyncer {
         data=\(data.hexString)
         ===== FIXTURE END =====
         """)
+
+        guard kind.hasPrefix("workout") || kind == "unknown",
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        else { return }
+        let folder = documents.appendingPathComponent("ActivityFixtures", isDirectory: true)
+        let name = "\(kind)-st\(meta.subtype)-d\(meta.detail)-v\(meta.version)-\(fileId.hexString).bin"
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: folder.appendingPathComponent(name), options: .atomic)
+        } catch {
+            log.error("Fixture save failed: \(error.localizedDescription)")
+        }
     }
     #endif
 
