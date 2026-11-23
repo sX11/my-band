@@ -151,7 +151,7 @@ enum SleepDetailsParser {
             guard r.remaining >= 13 else { break }
 
             _ = r.u8()                          // headerLen (== 17)
-            let ts = r.i64()                    // LE; milliseconds for type 1, seconds for the others
+            let ts = r.i64()                    // LE; milliseconds for types 1, 2 and 3, seconds for the others
             _ = r.u8()                          // parity
             let type = Int(r.u8())
             let dataLen = (Int(r.u8()) << 8) | Int(r.u8())   // big-endian
@@ -159,9 +159,9 @@ enum SleepDetailsParser {
             if type == 2 { segmentStart = ts }
             if type == 3, let start = segmentStart {
                 segmentStart = nil
-                let segment = Date(timeIntervalSince1970: TimeInterval(start) / 1000)
-                    ..< Date(timeIntervalSince1970: TimeInterval(ts) / 1000)
-                if !segment.isEmpty, plausible.contains(segment.lowerBound) { segments.append(segment) }
+                let from = Date(timeIntervalSince1970: TimeInterval(start) / 1000)
+                let to = Date(timeIntervalSince1970: TimeInterval(ts) / 1000)
+                if from < to, plausible.contains(from), plausible.contains(to) { segments.append(from ..< to) }
             }
             // Flag-only packets: the dataLen bytes are flags, no payload follows.
             if [0x2, 0x3, 0x9, 0xC, 0xD, 0xE, 0xF, 0x12].contains(type) { continue }
@@ -208,8 +208,10 @@ enum SleepDetailsParser {
                                   type: .unspecified)]
                     : stretches.map { SleepPhase(startDate: $0.lowerBound, endDate: $0.upperBound, type: .unspecified) }
             }
-            if let last = phases.last {
-                result.sessions = [SleepSession(startDate: sessionStart, endDate: max(sessionEnd, last.endDate),
+            // Widened to enclose every phase, as above: a marker stretch can start before bedtime.
+            if let first = phases.first, let lastEnd = phases.map(\.endDate).max() {
+                result.sessions = [SleepSession(startDate: min(sessionStart, first.startDate),
+                                                endDate: max(sessionEnd, lastEnd),
                                                 phases: phases, rawDataHash: hashOf(data))]
             }
         }

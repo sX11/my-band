@@ -167,7 +167,8 @@ enum NightTimeline {
     /// source that samples sparsely still draws one.
     static func runs(_ points: [VitalPoint], minGap: TimeInterval) -> [[VitalPoint]] {
         let steps = zip(points, points.dropFirst()).map { $1.date.timeIntervalSince($0.date) }
-        let limit = max(minGap, 3 * (NightVitals.median(steps) ?? 0))
+        // Capped: with only a few readings the median spacing can itself be an outage.
+        let limit = max(minGap, min(3 * (NightVitals.median(steps) ?? 0), 30 * 60))
         var out: [[VitalPoint]] = []
         for p in points {
             if let last = out.last?.last, p.date.timeIntervalSince(last.date) <= limit {
