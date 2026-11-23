@@ -203,6 +203,21 @@ struct SleepParserTests {
         #expect(parsed.heartRates.count == 301)
     }
 
+    @Test func aClosedNightTheBandNeverScoredKeepsItsSegmentsNotJustTheSummaryTotal() {
+        let data = Fixtures.bytes(Fixtures.sleepDetailsV5Unscored)
+        guard let meta = XiaomiActivityFileMeta(Data(data.prefix(7))) else {
+            Issue.record("fixture id doesn't decode")
+            return
+        }
+        let session = SleepDetailsParser.parse(data, meta: meta).sessions.first
+        let bed = 1_795_382_760   // 2026-11-22 21:26 UTC
+        func at(_ minutes: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(bed + minutes * 60)) }
+        let segments = [(0, 37), (50, 83), (84, 128), (128, 159), (160, 184)]
+        #expect(session?.phases == segments.map { SleepPhase(startDate: at($0.0), endDate: at($0.1), type: .unspecified) })
+        #expect(session?.startDate == at(0))
+        #expect(session?.endDate == at(184))
+    }
+
     @Test func detailsParserRejectsAnUnknownVersionInsteadOfGuessingOffsets() {
         let bytes = detailsFile(version: 6)
         let parsed = SleepDetailsParser.parse(Data(bytes), meta: meta(bytes))

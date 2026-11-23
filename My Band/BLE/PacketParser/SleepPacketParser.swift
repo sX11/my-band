@@ -137,6 +137,10 @@ enum SleepDetailsParser {
         var revisions: [Revision] = []
         var beatBlocks: [Int64: BeatWindow] = [:]
         var summaryMinutes: (sleep: Int, deep: Int, light: Int, rem: Int, wake: Int)?
+        // Type 2 / type 3 bound each stretch the band detected as asleep (ts in ms). A night the band
+        // closes without ever scoring keeps only these: its summary total stops at the first stretch.
+        var segmentStart: Int64?
+        var segments: [Range<Date>] = []
         // A stage packet stamped far outside the night is a misread (an empty one was seen stamped
         // three days early); widening the session to enclose it would make writeSleep clear the gap.
         // Dropped whole before reconciling, so it never claims a stretch from a valid revision.
@@ -152,6 +156,13 @@ enum SleepDetailsParser {
             let type = Int(r.u8())
             let dataLen = (Int(r.u8()) << 8) | Int(r.u8())   // big-endian
 
+            if type == 2 { segmentStart = ts }
+            if type == 3, let start = segmentStart {
+                segmentStart = nil
+                let segment = Date(timeIntervalSince1970: TimeInterval(start) / 1000)
+                    ..< Date(timeIntervalSince1970: TimeInterval(ts) / 1000)
+                if !segment.isEmpty, plausible.contains(segment.lowerBound) { segments.append(segment) }
+            }
             // Flag-only packets: the dataLen bytes are flags, no payload follows.
             if [0x2, 0x3, 0x9, 0xC, 0xD, 0xE, 0xF, 0x12].contains(type) { continue }
             guard dataLen >= 0, r.remaining >= dataLen else { break }
@@ -190,9 +201,12 @@ enum SleepDetailsParser {
             // A short nap the band closed carries only its total, unstaged; while the night is still
             // open the same shape is a night not yet scored, so it stays without a session.
             if phases.isEmpty, s.sleep > 0, result.awakeFlag != 0 {
-                phases = [SleepPhase(startDate: sessionStart,
-                                     endDate: sessionStart.addingTimeInterval(TimeInterval(s.sleep * 60)),
-                                     type: .unspecified)]
+                let stretches = Set(segments).sorted { $0.lowerBound < $1.lowerBound }
+                phases = stretches.isEmpty
+                    ? [SleepPhase(startDate: sessionStart,
+                                  endDate: sessionStart.addingTimeInterval(TimeInterval(s.sleep * 60)),
+                                  type: .unspecified)]
+                    : stretches.map { SleepPhase(startDate: $0.lowerBound, endDate: $0.upperBound, type: .unspecified) }
             }
             if let last = phases.last {
                 result.sessions = [SleepSession(startDate: sessionStart, endDate: max(sessionEnd, last.endDate),

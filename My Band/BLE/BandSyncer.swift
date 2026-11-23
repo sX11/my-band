@@ -1036,7 +1036,7 @@ final class BandSyncer {
     // Bump when SleepDetailsParser/SleepStagesParser read the same bytes differently: the next
     // foreground, unlocked sync re-parses every stored file and rewrites its night in Apple Health.
     // Nights stored before raw files were kept have nothing to re-read and are left as they are.
-    static let sleepParserRevision = 2
+    static let sleepParserRevision = 3
     private static let sleepParserRevisionKey = "sleepParserRevisionApplied"
 
     private func reparseStoredSleepIfParserChanged(context: ModelContext) async {
