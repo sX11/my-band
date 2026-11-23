@@ -1,10 +1,9 @@
 import SwiftUI
-import Charts
 
 // MARK: - NightDetailSheet
 //
-// One night of the Sleep & trends window (ADR 0010 addendum): its stages, the vitals Apple Health
-// holds inside its main sleep, and how it felt. Everything but the rating is read, not stored.
+// One night of the Sleep & trends window (ADR 0010 addendum): its stages and the vitals Apple Health
+// holds inside its main sleep, on one timeline, and how it felt. Everything but the rating is read, not stored.
 
 struct NightDetailSheet: View {
     let nights: [SleepTrend.Night]
@@ -21,8 +20,7 @@ struct NightDetailSheet: View {
                     NightHeader(night: night)
                     NightTiles(night: night, nights: nights, vitals: vitals)
                     NightRatingCard(day: night.day).id(night.day)
-                    NightStagesCard(night: night)
-                    NightVitalsCard(vitals: vitals[night.day] ?? NightVitals())
+                    NightTimelineCard(night: night, vitals: vitals[night.day] ?? NightVitals())
                     Text("Read from Apple Health, every source. The rating stays on this iPhone.")
                         .font(.mbCaption).foregroundStyle(MB.textTertiary)
                 }
@@ -235,122 +233,323 @@ private struct NightRatingCard: View {
     }
 }
 
-// MARK: - Stages
+// MARK: - Timeline
 
-private struct NightStagesCard: View {
+/// The night on one hour axis: the stages as a hypnogram, then heart rate, HRV and SpO₂ lanes.
+private struct NightTimelineCard: View {
     let night: SleepTrend.Night
+    let vitals: NightVitals
+    @State private var cursor: Date?
 
-    private static let order: [SleepTrend.Stage] = [.deep, .core, .rem, .unspecified, .awake]
-
-    private var rows: [(stage: SleepTrend.Stage, minutes: Int)] {
-        var totals: [SleepTrend.Stage: TimeInterval] = [:]
-        for s in night.segments { totals[s.stage, default: 0] += s.end.timeIntervalSince(s.start) }
-        return Self.order.compactMap { stage in
-            totals[stage].map { (stage, Int(($0 / 60).rounded())) }
+    var body: some View {
+        MBCard(padding: MB.Space.x4) {
+            VStack(alignment: .leading, spacing: MB.Space.x3) {
+                readout.frame(maxWidth: .infinity, minHeight: 40, alignment: .topLeading)
+                NightTimelineChart(segments: night.segments, vitals: vitals,
+                                   domain: NightTimeline.domain(night.span, calendar: .current), cursor: $cursor)
+                NightTimelineLegend(segments: night.segments)
+            }
         }
     }
 
-    var body: some View {
-        let time = Date.FormatStyle.dateTime.hour().minute().locale(MBFormat.locale)
-        let longest = max(rows.map(\.minutes).max() ?? 1, 1)
-        MBCard(padding: MB.Space.x4) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Stages").font(.mbSubheadEmph).foregroundStyle(MB.textPrimary)
-                GeometryReader { geo in
-                    let span = night.end.timeIntervalSince(night.start)
-                    ZStack(alignment: .leading) {
-                        MB.surfaceRaised
-                        ForEach(Array(night.segments.enumerated()), id: \.offset) { _, s in
-                            s.stage.color
-                                .frame(width: max(geo.size.width * s.end.timeIntervalSince(s.start) / span, 1))
-                                .offset(x: geo.size.width * s.start.timeIntervalSince(night.start) / span)
-                        }
-                    }
-                }
-                .frame(height: 28)
-                .mbCornerRadius(MB.Radius.sm)
-                .accessibilityHidden(true)
-                HStack {
-                    Text(night.start.formatted(time))
-                    Spacer()
-                    Text(night.end.formatted(time))
-                }
-                .font(.system(size: 11)).monospacedDigit().foregroundStyle(MB.textSecondary)
-                VStack(spacing: MB.Space.x2) {
-                    ForEach(rows, id: \.stage) { row in
-                        HStack(spacing: 10) {
-                            Text(row.stage.title).font(.mbFootnote).foregroundStyle(MB.textSecondary)
-                                .frame(width: 56, alignment: .leading)
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(MB.surfaceRaised)
-                                    Capsule().fill(row.stage.color)
-                                        .frame(width: geo.size.width * Double(row.minutes) / Double(longest))
-                                }
-                            }
-                            .frame(height: 8)
-                            Text(MBFormat.hoursMinutesShort(Double(row.minutes) * 60))
-                                .font(.mbFootnote).monospacedDigit().foregroundStyle(MB.textPrimary)
-                                .frame(width: 60, alignment: .trailing)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
+    @ViewBuilder private var readout: some View {
+        if let cursor {
+            let stage = NightTimeline.stage(at: cursor, in: night.segments)
+            let time = cursor.formatted(.dateTime.hour().minute().locale(MBFormat.locale))
+            let hr = reading(vitals.hr, at: cursor, within: 5, unit: " bpm")
+            let hrv = reading(vitals.hrv, at: cursor, within: 10, unit: " ms")
+            let spo2 = reading(vitals.spo2, at: cursor, within: 10, unit: "%")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(time) · \(Text(stageName(stage)).foregroundStyle(stageTint(stage)))")
+                    .font(.mbHeadline).monospacedDigit().foregroundStyle(MB.textPrimary)
+                Text("\(Text(hr).foregroundStyle(MB.hr))  ·  \(Text(hrv).foregroundStyle(NightTimelineChart.hrvTint))  ·  \(Text(spo2).foregroundStyle(MB.spo2))")
+                    .font(.mbFootnote).monospacedDigit().foregroundStyle(MB.textSecondary)
             }
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Night timeline").font(.mbHeadline).foregroundStyle(MB.textPrimary)
+                Text("Drag across the chart to read any minute").font(.mbFootnote).foregroundStyle(MB.textSecondary)
+            }
+        }
+    }
+
+    private func reading(_ points: [VitalPoint], at date: Date, within minutes: Double, unit: String) -> String {
+        let value = NightTimeline.nearest(points, to: date, within: minutes * 60).map { "\(Int($0.value.rounded()))" }
+        return (value ?? "–") + unit
+    }
+
+    private func stageName(_ stage: SleepTrend.Stage?) -> String {
+        switch stage {
+        case .unspecified?: "Asleep, unstaged"
+        case let stage?: stage.title
+        case nil: "No sleep recorded"
+        }
+    }
+
+    private func stageTint(_ stage: SleepTrend.Stage?) -> Color {
+        switch stage {
+        case .unspecified?: MB.accent400
+        case let stage?: stage.color
+        case nil: MB.textSecondary
         }
     }
 }
 
-// MARK: - Vitals
-
-private struct NightVitalsCard: View {
+private struct NightTimelineChart: View {
+    let segments: [SleepTrend.Segment]
     let vitals: NightVitals
+    let domain: DateInterval
+    @Binding var cursor: Date?
+
+    static let hrvTint = MB.sleepLight
+    static let labelTint = Color(hex: 0xC9CCD8)
+
+    /// Geometry of the approved mockup, in points from the chart's top-left corner.
+    private enum Layout {
+        static let height: CGFloat = 246
+        static let labelWidth: CGFloat = 40
+        static let gridTop: CGFloat = 14
+        static let gridBottom: CGFloat = 240
+        static let hourBaseline: CGFloat = 10
+        static let separators: [CGFloat] = [90, 152, 200]
+        static let stageTop: CGFloat = 20
+        static let rowPitch: CGFloat = 16
+        static let blockHeight: CGFloat = 14
+        static let hr = Lane(top: 98, height: 48, label: 114, max: 104, min: 144)
+        static let hrv = Lane(top: 162, height: 32, label: 176, max: 166, min: 194)
+        static let spo2 = Lane(top: 206, height: 32, label: 224, max: 212, min: 238)
+    }
+
+    private struct Lane {
+        let top: CGFloat
+        let height: CGFloat
+        let label: CGFloat
+        let max: CGFloat
+        let min: CGFloat
+        var bottom: CGFloat { top + height }
+    }
+
+    private static let rows: [SleepTrend.Stage] = [.awake, .rem, .core, .deep]
+    private static let rowLabels = ["Wake", "REM", "Light", "Deep"]
 
     var body: some View {
-        MBCard(padding: 0) {
-            VStack(spacing: 0) {
-                row("Heart rate", vitals.hr, tint: MB.hr) { "\(range($0)) bpm" }
-                Divider().overlay(MB.hairline)
-                row("HRV", vitals.hrv, tint: MB.accent) { "\(range($0)) ms · \($0.count) values" }
-                Divider().overlay(MB.hairline)
-                row("Blood oxygen", vitals.spo2, tint: MB.spo2) { "\(range($0))%" }
+        GeometryReader { geo in
+            Canvas { ctx, size in draw(in: ctx, size: size) }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { cursor = date(atX: $0.location.x, width: geo.size.width) }
+                    .onEnded { _ in cursor = nil })
+        }
+        .frame(height: Layout.height)
+        .accessibilityElement()
+        .accessibilityLabel("Night timeline")
+        .accessibilityValue(summary)
+    }
+
+    private var summary: String {
+        [("Heart rate", vitals.hr, " bpm"), ("HRV", vitals.hrv, " ms"), ("Blood oxygen", vitals.spo2, "%")]
+            .map { name, points, unit in
+                guard let lo = points.map(\.value).min(), let hi = points.map(\.value).max() else { return "\(name), no readings" }
+                return "\(name) \(Int(lo.rounded())) to \(Int(hi.rounded()))\(unit)"
             }
-            .padding(.horizontal, MB.Space.x4)
-            .padding(.vertical, MB.Space.x1)
+            .joined(separator: ". ")
+    }
+
+    private func date(atX x: CGFloat, width: CGFloat) -> Date? {
+        let plot = width - Layout.labelWidth
+        guard plot > 0 else { return nil }
+        let f = min(max((x - Layout.labelWidth) / plot, 0), 1)
+        return domain.start.addingTimeInterval(domain.duration * f)
+    }
+
+    private func x(_ date: Date, _ size: CGSize) -> CGFloat {
+        guard domain.duration > 0 else { return Layout.labelWidth }
+        return Layout.labelWidth + (size.width - Layout.labelWidth) * date.timeIntervalSince(domain.start) / domain.duration
+    }
+
+    private func rowY(_ row: Int) -> CGFloat { Layout.stageTop + CGFloat(row) * Layout.rowPitch }
+
+    // MARK: Drawing
+
+    private func draw(in ctx: GraphicsContext, size: CGSize) {
+        drawAxis(ctx, size)
+        drawStages(ctx, size)
+        drawLine(ctx, size, name: "HR", points: vitals.hr, lane: Layout.hr, tint: MB.hr, minGap: 5 * 60)
+        drawHRV(ctx, size)
+        drawLine(ctx, size, name: "SpO₂", points: vitals.spo2, lane: Layout.spo2, tint: MB.spo2, minGap: 15 * 60)
+        if let cursor {
+            let cx = x(cursor, size)
+            ctx.stroke(line(from: CGPoint(x: cx, y: Layout.gridTop), to: CGPoint(x: cx, y: Layout.gridBottom)),
+                       with: .color(MB.textPrimary), lineWidth: 1)
         }
     }
 
-    private func range(_ points: [VitalPoint]) -> String {
-        let values = points.map { Int($0.value.rounded()) }
-        guard let lo = values.min(), let hi = values.max() else { return "" }
-        return lo == hi ? "\(lo)" : "\(lo) – \(hi)"
+    private func drawAxis(_ ctx: GraphicsContext, _ size: CGSize) {
+        let cal = Calendar.current
+        var hours: [Date] = []
+        var hour = domain.start
+        while hour <= domain.end {
+            hours.append(hour)
+            guard let next = cal.date(byAdding: .hour, value: 1, to: hour) else { break }
+            hour = next
+        }
+        let every = hours.count > 7 ? 2 : 1
+        for (i, h) in hours.enumerated() {
+            let hx = x(h, size)
+            ctx.stroke(line(from: CGPoint(x: hx, y: Layout.gridTop), to: CGPoint(x: hx, y: Layout.gridBottom)),
+                       with: .color(MB.hairline), lineWidth: 1)
+            guard i % every == 0 else { continue }
+            let anchor: CGFloat = i == hours.count - 1 ? 1 : 0.5
+            text(ctx, String(format: "%02d", cal.component(.hour, from: h)), x: hx, baseline: Layout.hourBaseline,
+                 size: 10, color: MB.textSecondary, anchor: anchor)
+        }
+        for y in Layout.separators {
+            ctx.stroke(line(from: CGPoint(x: 0, y: y), to: CGPoint(x: size.width, y: y)), with: .color(MB.hairline), lineWidth: 1)
+        }
     }
 
-    private func row(_ title: String, _ points: [VitalPoint], tint: Color,
-                     detail: ([VitalPoint]) -> String) -> some View {
-        HStack(spacing: MB.Space.x3) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.mbSubhead).foregroundStyle(MB.textPrimary)
-                Text(points.isEmpty ? "No readings" : detail(points))
-                    .font(.mbCaption).monospacedDigit().foregroundStyle(MB.textSecondary)
+    private func drawStages(_ ctx: GraphicsContext, _ size: CGSize) {
+        for (row, label) in Self.rowLabels.enumerated() {
+            text(ctx, label, x: 0, baseline: rowY(row) + 11, size: 10, color: Self.labelTint)
+            let mid = rowY(row) + 8
+            ctx.stroke(line(from: CGPoint(x: Layout.labelWidth, y: mid), to: CGPoint(x: size.width, y: mid)),
+                       with: .color(MB.hairlineFaint), lineWidth: 1)
+        }
+        let unstagedTop = rowY(1)
+        let unstagedBottom = rowY(Self.rows.count - 1) + Layout.blockHeight
+        for s in segments where s.stage == .unspecified {
+            let rect = CGRect(x: x(s.start, size), y: unstagedTop,
+                              width: x(s.end, size) - x(s.start, size), height: unstagedBottom - unstagedTop)
+            Self.hatch(ctx, in: rect, cornerRadius: 3, stripe: 2.5, period: 7, opacity: 0.6)
+        }
+        var step = Path()
+        var previous: SleepTrend.Segment?
+        for s in segments {
+            guard let row = Self.rows.firstIndex(of: s.stage) else { continue }
+            let start = x(s.start, size)
+            let width = max(x(s.end, size) - start, 1)
+            ctx.fill(Path(roundedRect: CGRect(x: start, y: rowY(row) + 1, width: width, height: Layout.blockHeight),
+                          cornerRadius: 2), with: .color(s.stage.color))
+            let mid = rowY(row) + 8
+            if let previous, previous.end == s.start {
+                step.addLine(to: CGPoint(x: start, y: mid))
+            } else {
+                step.move(to: CGPoint(x: start, y: mid))
             }
-            Spacer(minLength: 0)
-            if points.count > 1 {
-                Chart(points, id: \.date) { p in
-                    LineMark(x: .value("Time", p.date), y: .value(title, p.value))
-                        .foregroundStyle(tint)
-                        .lineStyle(StrokeStyle(lineWidth: 1.5))
-                        .interpolationMethod(.monotone)
+            step.addLine(to: CGPoint(x: start + width, y: mid))
+            previous = s
+        }
+        ctx.stroke(step, with: .color(MB.textPrimary.opacity(0.35)), lineWidth: 1)
+    }
+
+    private func drawLine(_ ctx: GraphicsContext, _ size: CGSize, name: String, points: [VitalPoint],
+                          lane: Lane, tint: Color, minGap: TimeInterval) {
+        text(ctx, name, x: 0, baseline: lane.label, size: 11, weight: .semibold, color: tint)
+        let values = points.map(\.value)
+        guard let lo = values.min(), let hi = values.max() else { return }
+        text(ctx, "\(Int(hi.rounded()))", x: 0, baseline: lane.max, size: 9, color: MB.textSecondary)
+        text(ctx, "\(Int(lo.rounded()))", x: 0, baseline: lane.min, size: 9, color: MB.textSecondary)
+        let pad = max((hi - lo) * 0.08, 1)
+        func y(_ v: Double) -> CGFloat { lane.bottom - lane.height * (v - (lo - pad)) / (hi - lo + 2 * pad) }
+        for run in NightTimeline.runs(points, minGap: minGap) {
+            guard let first = run.first else { continue }
+            let origin = CGPoint(x: x(first.date, size), y: y(first.value))
+            if run.count == 1 {
+                ctx.fill(Path(ellipseIn: CGRect(x: origin.x - 1.5, y: origin.y - 1.5, width: 3, height: 3)), with: .color(tint))
+                continue
+            }
+            var path = Path()
+            path.move(to: origin)
+            for p in run.dropFirst() { path.addLine(to: CGPoint(x: x(p.date, size), y: y(p.value))) }
+            ctx.stroke(path, with: .color(tint), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+        }
+    }
+
+    private func drawHRV(_ ctx: GraphicsContext, _ size: CGSize) {
+        let lane = Layout.hrv
+        text(ctx, "HRV", x: 0, baseline: lane.label, size: 11, weight: .semibold, color: Self.hrvTint)
+        let values = vitals.hrv.map(\.value)
+        guard let lo = values.min(), let hi = values.max(), hi > 0 else { return }
+        text(ctx, "\(Int(hi.rounded()))", x: 0, baseline: lane.max, size: 9, color: MB.textSecondary)
+        text(ctx, "\(Int(lo.rounded()))", x: 0, baseline: lane.min, size: 9, color: MB.textSecondary)
+        for p in vitals.hrv {
+            let px = x(p.date, size)
+            let py = lane.bottom - lane.height * max(p.value, 0) / hi
+            ctx.stroke(line(from: CGPoint(x: px, y: lane.bottom), to: CGPoint(x: px, y: py)),
+                       with: .color(Self.hrvTint), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            ctx.fill(Path(ellipseIn: CGRect(x: px - 2.5, y: py - 2.5, width: 5, height: 5)), with: .color(Self.hrvTint))
+        }
+    }
+
+    private func line(from a: CGPoint, to b: CGPoint) -> Path {
+        var p = Path()
+        p.move(to: a)
+        p.addLine(to: b)
+        return p
+    }
+
+    /// `anchor` is horizontal, 0 leading to 1 trailing. The descent offset puts the text's
+    /// baseline, not its bottom, on `baseline`, as the mockup's SVG text does.
+    private func text(_ ctx: GraphicsContext, _ string: String, x: CGFloat, baseline: CGFloat, size: CGFloat,
+                      weight: Font.Weight = .regular, color: Color, anchor: CGFloat = 0) {
+        let t = Text(string).font(.system(size: size, weight: weight)).monospacedDigit().foregroundStyle(color)
+        ctx.draw(t, at: CGPoint(x: x, y: baseline + size * 0.24), anchor: UnitPoint(x: anchor, y: 1))
+    }
+
+    /// Asleep minutes no source staged. Stripes start on a canvas-wide grid so neighbouring
+    /// stretches read as one band.
+    static func hatch(_ ctx: GraphicsContext, in rect: CGRect, cornerRadius: CGFloat,
+                      stripe: CGFloat, period: CGFloat, opacity: Double) {
+        guard rect.width > 0, rect.height > 0 else { return }
+        let shape = Path(roundedRect: rect, cornerRadius: min(cornerRadius, rect.width / 2))
+        var clipped = ctx
+        clipped.clip(to: shape)
+        var stripes = Path()
+        var sx = ((rect.minX - rect.height) / period).rounded(.down) * period
+        while sx < rect.maxX {
+            stripes.move(to: CGPoint(x: sx, y: rect.maxY))
+            stripes.addLine(to: CGPoint(x: sx + rect.height, y: rect.minY))
+            sx += period
+        }
+        clipped.stroke(stripes, with: .color(MB.sleepLight.opacity(opacity)), lineWidth: stripe)
+        ctx.stroke(shape, with: .color(MB.sleepLight.opacity(0.55)), lineWidth: 1)
+    }
+}
+
+private struct NightTimelineLegend: View {
+    let segments: [SleepTrend.Segment]
+
+    var body: some View {
+        let totals = NightTimeline.totals(segments)
+        let stages: [SleepTrend.Stage] = [.deep, .core, .rem, .awake] + ((totals[.unspecified] ?? 0) > 0 ? [.unspecified] : [])
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: MB.Space.x4), GridItem(.flexible())],
+                  alignment: .leading, spacing: MB.Space.x2) {
+            ForEach(stages, id: \.self) { stage in
+                HStack(spacing: MB.Space.x2) {
+                    swatch(stage)
+                    Text(stage == .unspecified ? "Unstaged" : stage.title)
+                        .font(.mbFootnote).foregroundStyle(NightTimelineChart.labelTint)
+                    Spacer(minLength: 0)
+                    Text(MBFormat.hoursMinutesShort(Double(totals[stage] ?? 0) * 60))
+                        .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(MB.textPrimary)
                 }
-                .chartXAxis(.hidden)
-                .chartYAxis(.hidden)
-                .chartYScale(domain: .automatic(includesZero: false))
-                .frame(width: 120, height: 32)
-                .accessibilityHidden(true)
+                .accessibilityElement(children: .combine)
             }
         }
-        .frame(minHeight: 56)
-        .accessibilityElement(children: .combine)
+        .padding(.top, MB.Space.x3)
+        .overlay(alignment: .top) { Rectangle().fill(MB.hairline).frame(height: 1) }
+    }
+
+    @ViewBuilder private func swatch(_ stage: SleepTrend.Stage) -> some View {
+        if stage == .unspecified {
+            Canvas { ctx, size in
+                NightTimelineChart.hatch(ctx, in: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5),
+                                         cornerRadius: 3, stripe: 2, period: 5.6, opacity: 0.75)
+            }
+            .frame(width: 10, height: 10)
+        } else {
+            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(stage.color).frame(width: 10, height: 10)
+        }
     }
 }
 
