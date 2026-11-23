@@ -336,8 +336,13 @@ private struct NightTimelineChart: View {
         GeometryReader { geo in
             Canvas { ctx, size in draw(in: ctx, size: size) }
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { cursor = date(atX: $0.location.x, width: geo.size.width) }
+                // Simultaneous, and scrubbing only once a drag goes sideways: a vertical swipe that
+                // starts on the chart still scrolls the sheet.
+                .simultaneousGesture(DragGesture(minimumDistance: 8)
+                    .onChanged { drag in
+                        guard cursor != nil || abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                        cursor = date(atX: drag.location.x, width: geo.size.width)
+                    }
                     .onEnded { _ in cursor = nil })
         }
         .frame(height: Layout.height)

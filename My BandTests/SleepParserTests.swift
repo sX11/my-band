@@ -218,6 +218,29 @@ struct SleepParserTests {
         #expect(session?.endDate == at(184))
     }
 
+    /// Version 2, no optional sections, closed; one type-16 summary with stage minutes at zero, then a
+    /// type-2/type-3 pair per marker (offsets in seconds from bedtime, timestamps in milliseconds).
+    private func unscoredFile(markers: [(start: Int, end: Int)]) -> [UInt8] {
+        let magic: [UInt8] = [0xFB, 0xFA, 0xFC, 0xFF]
+        var b = fileId(version: 2, subtype: 0x08, detail: 0) + [0, 0x00, 1] + le32(bed) + le32(bed + 3 * 3600)
+        let summary = [0] + be16(37) + be16(0) + be16(0) + be16(0) + be16(0) + [0, 0]
+        b += magic + [17] + le64(bed) + [0, 16] + be16(summary.count) + summary
+        for m in markers {
+            b += magic + [17] + le64((bed + m.start) * 1000) + [0, 2] + be16(0)
+            b += magic + [17] + le64((bed + m.end) * 1000) + [0, 3] + be16(0)
+        }
+        return b + crc
+    }
+
+    @Test func malformedSegmentMarkersAreDroppedAndAStretchBeforeBedtimeWidensTheSession() {
+        let bytes = unscoredFile(markers: [(-30 * 60, -10 * 60), (0, 37 * 60), (60 * 60, 50 * 60), (90 * 60, 20 * 3600)])
+        let session = SleepDetailsParser.parse(Data(bytes), meta: meta(bytes)).sessions.first
+        #expect(session?.phases == [SleepPhase(startDate: at(-30 * 60), endDate: at(-10 * 60), type: .unspecified),
+                                    SleepPhase(startDate: at(0), endDate: at(37 * 60), type: .unspecified)])
+        #expect(session?.startDate == at(-30 * 60))
+        #expect(session?.endDate == at(3 * 3600))
+    }
+
     @Test func detailsParserRejectsAnUnknownVersionInsteadOfGuessingOffsets() {
         let bytes = detailsFile(version: 6)
         let parsed = SleepDetailsParser.parse(Data(bytes), meta: meta(bytes))

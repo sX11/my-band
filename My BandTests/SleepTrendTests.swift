@@ -173,6 +173,8 @@ struct SleepTrendTests {
         #expect(NightTimeline.runs(points, minGap: 5 * 60).map(\.count) == [4, 2])
         let sparse = [0, 10, 20, 30].map { VitalPoint(date: at(2, 1, $0), value: 97) }
         #expect(NightTimeline.runs(sparse, minGap: 5 * 60).map(\.count) == [4])
+        let outage = [at(1, 23, 0), at(1, 23, 5), at(2, 6, 0)].map { VitalPoint(date: $0, value: 60) }
+        #expect(NightTimeline.runs(outage, minGap: 5 * 60).map(\.count) == [2, 1])
     }
 
     @Test func theReadoutTakesTheNearestReadingOnlyWithinItsWindow() {
