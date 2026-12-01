@@ -12,7 +12,7 @@ Guidelines for AI agents (Claude, Codex, etc.) working on this project.
 3. Exposes state and actions through App Intents for Shortcuts and Siri integration
 4. (Future) Shows a custom mini app on the band with actionable buttons
 
-Platforms: iOS 26+ (runs on the Mac as "Designed for iPad and iPhone"; `IPHONEOS_DEPLOYMENT_TARGET` in the pbxproj is the source of truth). Distribution: personal sideload.
+Platforms: iOS 26+ (runs on the Mac as "Designed for iPad and iPhone"; `IPHONEOS_DEPLOYMENT_TARGET` in the pbxproj is the source of truth). Distribution: personal sideload, signed with a free Apple ID (7-day provisioning profile, rebuilt and reinstalled weekly).
 
 ---
 

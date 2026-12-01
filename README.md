@@ -57,7 +57,7 @@ This is a personal project that served as a lab for BLE, applied cryptography an
 
 - **Xcode 16+**
 - **iOS 26+** (runs on Apple silicon Macs as "Designed for iPad and iPhone")
-- Personal Apple Developer Program (sideload — not published on the App Store)
+- A free Apple ID signing team (sideload — not published on the App Store). Its provisioning profile expires after 7 days: rebuild and reinstall weekly, as in `CLAUDE.md` › Build and Tests
 - Mi Band 10 with a known AuthKey
 - SPM dependency: **SwiftProtobuf** (`apple/swift-protobuf`) — resolved automatically by Xcode
 
