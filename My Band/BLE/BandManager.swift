@@ -503,8 +503,30 @@ final class BandManager: NSObject {
         }
         sendEncryptedCommand(protoBytes: XiaomiProto.realtimeStatsCommand(enable: enabled))
         log.info("Realtime stats \(enabled ? "START" : "STOP") sent (\(holder.rawValue, privacy: .public))")
+        if enabled { startRealtimeKeepAlive() } else { stopRealtimeKeepAlive() }
     }
     private var realtimeHolders: Set<RealtimeHolder> = []
+    private var realtimeKeepAlive: Task<Void, Never>?
+
+    /// The band ends the stream on its own after 30–60 s unless START is repeated (upstream
+    /// matheusdanoite/my-band v1.4), which would cut a 3-min recovery capture to its first minute.
+    private func startRealtimeKeepAlive() {
+        realtimeKeepAlive?.cancel()
+        realtimeKeepAlive = Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(25))
+                guard let self, !Task.isCancelled, !self.realtimeHolders.isEmpty,
+                      self.connectionState.isConnected else { return }
+                self.sendEncryptedCommand(protoBytes: XiaomiProto.realtimeStatsCommand(enable: true))
+                self.log.debug("Realtime stats START refreshed")
+            }
+        }
+    }
+
+    private func stopRealtimeKeepAlive() {
+        realtimeKeepAlive?.cancel()
+        realtimeKeepAlive = nil
+    }
 
     /// Asks for a fresh battery reading and waits (up to `timeout`) for it to land. The level is
     /// read from GATT 2A19 when the band exposes it, so the app agrees with the iOS Batteries
@@ -1335,6 +1357,7 @@ final class BandManager: NSObject {
         sessionKeys  = nil
         // The band's stream dies with the link; a holder kept past it would block the next STOP.
         realtimeHolders.removeAll()
+        stopRealtimeKeepAlive()
         linkLostObservers.forEach { $0() }
         seqNum       = 0
         rxBuffer     = Data()
